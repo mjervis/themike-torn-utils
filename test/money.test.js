@@ -134,6 +134,7 @@ test('buckets totals by day or faction week, filling empty ones, with a running 
   const days = buckets(entries, range, 'day');
   assert.equal(days.length, 8);
   assert.deepEqual(days.slice(0, 3).map((d) => [d.net, d.total]), [[100, 100], [0, 100], [-300, -200]]);
+  assert.deepEqual(days.slice(0, 3).map((d) => [d.totalIn, d.totalOut]), [[100, 0], [100, 0], [100, 300]]);
   const weeks = buckets(entries, range, 'week', { weekDay: 1, weekHour: 0 }); // Mondays: 30 Nov, 7 Dec
   assert.deepEqual(weeks.map((w) => [w.start, w.income, w.outgoings]),
     [[Date.UTC(2026, 10, 30) / 1000, 100, 300], [Date.UTC(2026, 11, 7) / 1000, 50, 0]]);

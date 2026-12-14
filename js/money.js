@@ -301,7 +301,8 @@ export const autoBucket = (range, firstAt) => (((range.to - (range.from ?? first
 
 /**
  * Income and outgoings per TCT day or per faction week across the period, oldest first, with
- * empty days/weeks filled in: [{ start, end, income, outgoings, net, total }] (total is running).
+ * empty days/weeks filled in: [{ start, end, income, outgoings, net, total, totalIn, totalOut }] —
+ * total, totalIn and totalOut are running totals of net, income and outgoings since the period began.
  * Without a period start, buckets begin at the first entry.
  */
 export function buckets(entries, range, size = 'day', { weekDay, weekHour } = {}) {
@@ -317,10 +318,12 @@ export function buckets(entries, range, size = 'day', { weekDay, weekHour } = {}
     if (!b) continue;
     if (GROUP[e.group].dir === 'in') b.income += e.amount; else b.outgoings += e.amount;
   }
-  let total = 0;
+  let total = 0, totalIn = 0, totalOut = 0;
   return [...map.values()].map((b) => {
     const net = b.income - b.outgoings;
     total += net;
-    return { ...b, net, total };
+    totalIn += b.income;
+    totalOut += b.outgoings;
+    return { ...b, net, total, totalIn, totalOut };
   });
 }

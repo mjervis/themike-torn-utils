@@ -232,7 +232,9 @@ export function createMoneyPage(ctx) {
     const firstAt = entries.length ? Math.min(...entries.map((e) => e.timestamp)) : null;
     const size = s.by === 'auto' ? autoBucket(range, firstAt) : s.by;
     $('#mn-chart-title').textContent = `Money in and out by ${size}`;
-    barChart($('#mn-chart'), buckets(entries, range, size, weekPrefs()), size);
+    const rows = buckets(entries, range, size, weekPrefs());
+    barChart($('#mn-chart'), rows, size);
+    totalsChart($('#mn-lines'), rows, size);
 
     $('#mn-in tbody').innerHTML = groupRows(totals.in, totals.income, 'in');
     $('#mn-out tbody').innerHTML = groupRows(totals.out, totals.outgoings, 'out');
@@ -244,6 +246,82 @@ export function createMoneyPage(ctx) {
     if (!dp.in && !dp.out) return '';
     const parts = [dp.in && `${money(dp.in)} Donator Packs sold`, dp.out && `${money(dp.out)} bought`].filter(Boolean).join(', ');
     return `<br>${parts}${s.dp ? ' (included)' : ' — left out'}`;
+  }
+
+  const svgEl = (tag, attrs, text) => {
+    const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  const bucketLabel = (r, size) => (size === 'week' ? `w/c ${day(r.start).replace(/ \d{4}$/, '')}` : day(r.start).replace(/ \d{4}$/, ''));
+
+  /**
+   * Running totals from the start of the period: income, expenditure and profit/loss, one point at
+   * the end of each day or week (plus zero at the start). Hover for the figures at that point.
+   */
+  function totalsChart(box, rows, size) {
+    box.replaceChildren();
+    if (!rows.some((r) => r.income || r.outgoings)) { box.textContent = 'No money moved in this period.'; return; }
+    const W = 640, H = 240, M = { t: 10, r: 12, b: 24, l: 64 };
+    const pts = [{ start: rows[0].start, totalIn: 0, totalOut: 0, total: 0, origin: true }, ...rows];
+    const values = pts.flatMap((p) => [p.totalIn, p.totalOut, p.total]);
+    const lo = Math.min(0, ...values), hi = Math.max(0, ...values);
+    const pad = (hi - lo) * 0.05 || 1;
+    const yMin = lo - (lo < 0 ? pad : 0), yMax = hi + pad;
+    const x = (i) => M.l + (i / (pts.length - 1)) * (W - M.l - M.r);
+    const y = (v) => M.t + (1 - (v - yMin) / (yMax - yMin)) * (H - M.t - M.b);
+    const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart lines', role: 'img', 'aria-label': 'Running income, expenditure and profit or loss' });
+    const ticks = [yMax - pad, (yMax - pad + Math.max(yMin, lo)) / 2, lo].concat(lo < 0 ? [0] : []);
+    for (const v of ticks) {
+      svg.append(svgEl('line', { x1: M.l, x2: W - M.r, y1: y(v), y2: y(v), class: v === 0 ? 'zero' : 'grid' }));
+      svg.append(svgEl('text', { x: M.l - 6, y: y(v) + 4, class: 'axis', 'text-anchor': 'end' }, shortMoney(v)));
+    }
+    const every = Math.ceil(rows.length / Math.floor((W - M.l - M.r) / 70));
+    rows.forEach((r, i) => {
+      if (i % every === 0) svg.append(svgEl('text', { x: x(i + 1), y: H - 6, class: 'axis', 'text-anchor': i === 0 ? 'start' : 'middle' }, bucketLabel(r, size)));
+    });
+    for (const [key, cls] of [['totalIn', 'in'], ['totalOut', 'out'], ['total', 'pl']]) {
+      const d = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join('');
+      svg.append(svgEl('path', { d, class: `series ${cls}` }));
+    }
+    const cross = svgEl('line', { y1: M.t, y2: H - M.b, class: 'crosshair', visibility: 'hidden' });
+    const dots = ['in', 'out', 'pl'].map((cls) => svgEl('circle', { r: 4, class: `dot ${cls}`, visibility: 'hidden' }));
+    svg.append(cross, ...dots);
+    const tip = document.createElement('div');
+    tip.className = 'chart-tip';
+    tip.hidden = true;
+    const show = (i) => {
+      const p = pts[i];
+      cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('visibility', 'visible');
+      [p.totalIn, p.totalOut, p.total].forEach((v, k) => { dots[k].setAttribute('cx', x(i)); dots[k].setAttribute('cy', y(v)); dots[k].setAttribute('visibility', 'visible'); });
+      const when = p.origin ? `start of ${size === 'week' ? 'w/c ' : ''}${day(p.start)}` : `to end of ${bucketLabel(p, size)}`;
+      tip.innerHTML = `<strong class="${p.total > 0 ? 'pos' : p.total < 0 ? 'neg' : ''}">${p.total > 0 ? '+' : ''}${money(p.total)}</strong>
+        <span>${esc(when)}</span><span>income ${money(p.totalIn)} · expenditure ${money(p.totalOut)}</span>`;
+      tip.hidden = false;
+      const f = x(i) / W;
+      tip.style.left = `${f * 100}%`;
+      tip.style.transform = `translateX(${f > 0.7 ? '-100%' : f < 0.3 ? '0' : '-50%'})`;
+    };
+    const hide = () => { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); dots.forEach((d) => d.setAttribute('visibility', 'hidden')); };
+    const hit = svgEl('rect', { x: M.l, y: M.t, width: W - M.l - M.r, height: H - M.t - M.b, fill: 'transparent', tabindex: 0 });
+    const nearest = (evt) => {
+      const r = svg.getBoundingClientRect();
+      const px = ((evt.clientX - r.left) / r.width) * W;
+      return Math.max(0, Math.min(pts.length - 1, Math.round(((px - M.l) / (W - M.l - M.r)) * (pts.length - 1))));
+    };
+    let cur = pts.length - 1;
+    hit.addEventListener('mousemove', (e) => { cur = nearest(e); show(cur); });
+    hit.addEventListener('mouseleave', hide);
+    hit.addEventListener('focus', () => show(cur));
+    hit.addEventListener('blur', hide);
+    hit.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft') cur = Math.max(0, cur - 1); else if (e.key === 'ArrowRight') cur = Math.min(pts.length - 1, cur + 1); else return;
+      e.preventDefault();
+      show(cur);
+    });
+    svg.append(hit);
+    box.append(svg, tip);
   }
 
   /** Bars per day or week: income up, outgoings down, net as a dot; hover for the figures. */
