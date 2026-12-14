@@ -31,7 +31,7 @@ export const GROUPS = [
   { key: 'bounties', label: 'Bounties placed', dir: 'out' },
   { key: 'travel', label: 'Travel', dir: 'out' },
   { key: 'hospJail', label: 'Bail & bribes', dir: 'out' },
-  { key: 'upkeep', label: 'Property, education & upkeep', dir: 'out' },
+  { key: 'upkeep', label: 'Property rent, upkeep & upgrades', dir: 'out' },
   { key: 'otherOut', label: 'Other spending', dir: 'out' },
   { key: 'ignore', label: 'Not counted', dir: null },
 ];
@@ -90,8 +90,10 @@ export function defaultGroup(title) {
   }
 
   if (/^property\b/i.test(t)) {
-    if (/\brent owner$/i.test(t)) return 'otherIn';
-    if (/\b(upkeep|buy|rent renter)$/i.test(t)) return 'upkeep'; // 'Property staff' only changes the upkeep rate
+    // Rent is paid when a rental starts and when an extension is accepted ('extension renter' is
+    // only the request, with the same figures). 'Property staff' only changes the upkeep rate.
+    if (/\b(rent owner|extension accept owner)$/i.test(t)) return 'otherIn';
+    if (/\b(upkeep|buy|upgrade|rent renter|extension accept renter)$/i.test(t)) return 'upkeep';
     return SELL.test(t) ? 'ignore' : null;
   }
   if (/\b(missions?|christmas town|keepsake)\b/i.test(t) && BUY.test(t)) return null; // paid in credits, not money

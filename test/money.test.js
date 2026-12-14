@@ -16,10 +16,13 @@ test('defaultGroup sorts real Torn log titles into income, outgoings and not cou
     'Faction give money receive': 'ignore', 'Faction deposit money': 'ignore', 'Faction payday receive': 'jobIn',
     'Job pay': 'jobIn', 'Company employee pay': 'jobIn', 'Travel fee': 'travel', 'Bounty place': 'bounties', 'Bounty claim': 'rewards',
     'Vault deposit': 'ignore', 'Bank invest': 'ignore', 'Stock buy': 'ignore', 'Property upkeep': 'upkeep',
+    'Property rental market rent renter': 'upkeep', 'Property rental market extension accept renter': 'upkeep', 'Property upgrade': 'upkeep',
+    'Property rental market rent owner': 'otherIn', 'Property rental market extension accept owner': 'otherIn',
   };
   for (const [title, group] of Object.entries(cases)) assert.equal(defaultGroup(title), group, title);
   for (const title of ['Crime success', 'Crime success item gain (new)', 'Item use xanax', 'Gym train strength', 'Bazaar item add',
-    'Faction organized crimes success', 'Staff rating', 'Property staff', 'Casino spin the wheel lose', 'Missions buy reward item', 'Company wage change receive', 'Travel depart']) {
+    'Faction organized crimes success', 'Staff rating', 'Property staff', 'Casino spin the wheel lose',
+    'Property rental market extension renter', 'Property rental market offer renter', 'Property rental market add', 'Missions buy reward item', 'Company wage change receive', 'Travel depart']) {
     assert.equal(defaultGroup(title), null, title);
   }
 });
