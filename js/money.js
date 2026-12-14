@@ -5,6 +5,10 @@
 import { parsePurchase } from './costing.js';
 import { parseSale } from './ledger.js';
 import { isMugLogTitle } from './targets.js';
+import { weekWindow } from './energy.js';
+
+/** Items bought with real money (Donator Packs), which can be left out of the totals. */
+export const REAL_MONEY_ITEMS = [283];
 
 /** Where money goes. `dir` is 'in' (income), 'out' (outgoings) or null (not counted). */
 export const GROUPS = [
@@ -111,9 +115,10 @@ const num = (v) => {
 };
 
 // Torn doesn't document log data, so the money is looked for under the names its logs use
-// (money_gained for crimes, money_mugged, money for sends and trades, pay for jobs, cost for fees…).
+// (money_gained for crimes, money_mugged, money for sends and trades, pay for jobs, cost for fees,
+// rent for the whole rental period…).
 const MONEY_KEYS = [
-  'money_mugged', 'money_gained', 'money_received', 'money_given', 'balance_change', 'upkeep_paid', 'money', 'cash', 'pay',
+  'money_mugged', 'money_gained', 'money_received', 'money_given', 'balance_change', 'upkeep_paid', 'rent', 'money', 'cash', 'pay',
   'cost_total', 'total_cost', 'total_value', 'cost', 'bet_amount', 'bounty_reward', 'winnings', 'price', 'amount', 'total', 'fee', 'value',
 ];
 const MONEY_LIKE = /(money|cash|cost|price|amount|winnings|reward|bet|fee|total|value|paid|payout|pay)/i;
@@ -165,8 +170,6 @@ export function moneyEntry(log, group, fees = {}) {
   if (data.balance_change == null && before != null && after != null) {
     return after === before ? null : { ...base, amount: after - before };
   }
-  const rent = num(data.rent), days = num(data.days);
-  if (rent != null && days != null) return rent * days ? { ...base, amount: rent * days } : null;
   const amount = moneyIn(data);
   if (amount == null) return null;
   const note = data.scenario ? `${data.scenario}${data.role ? ` (${data.role})` : ''}` : null;
@@ -200,9 +203,10 @@ const dateSec = (s) => (s ? Date.parse(`${s}T00:00:00Z`) / 1000 : NaN);
 
 /**
  * The period to total, in TCT, as { from, to } (unix seconds; from inclusive, to exclusive).
- * `from` is null for all time. Custom periods take `start`/`end` dates (YYYY-MM-DD, both inclusive).
+ * `from` is null for all time. Custom periods take `start`/`end` dates (YYYY-MM-DD, both inclusive);
+ * 'week' is the faction week (starting `weekDay` at `weekHour` TCT) containing the date `start`.
  */
-export function periodRange(period, now, { start, end } = {}) {
+export function periodRange(period, now, { start, end, weekDay, weekHour } = {}) {
   const today = utcMidnight(now);
   switch (period) {
     case 'today': return { from: today, to: now + 1 };
@@ -210,6 +214,10 @@ export function periodRange(period, now, { start, end } = {}) {
     case 'thisMonth': return { from: monthStart(now), to: now + 1 };
     case 'lastMonth': return { from: monthStart(now, -1), to: monthStart(now) };
     case 'all': return { from: null, to: now + 1 };
+    case 'week': {
+      const w = weekWindow(dateSec(start) + 12 * 3600 || now, weekDay, weekHour);
+      return { from: w.start, to: Math.min(w.end, now + 1) };
+    }
     case 'custom': {
       const from = dateSec(start);
       const to = dateSec(end);
@@ -265,21 +273,54 @@ export function summarise(entries, range, { itemName = (id) => `Item ${id}` } = 
   };
 }
 
-/** Net money per TCT day across the period, with a running total: [{ date, t, income, outgoings, net, total }]. */
-export function dailyNet(entries, range) {
-  const days = new Map();
-  for (const e of entries.filter(inPeriod(range))) {
-    const dir = GROUP[e.group]?.dir;
-    if (!dir) continue;
-    const date = new Date(e.timestamp * 1000).toISOString().slice(0, 10);
-    const d = days.get(date) ?? { date, income: 0, outgoings: 0 };
-    if (dir === 'in') d.income += e.amount; else d.outgoings += e.amount;
-    days.set(date, d);
+// ---------- leaving items out ----------
+
+/**
+ * Entries with the given items taken out of item sales and purchases (an entry left with no items
+ * is dropped), and how much was taken out each way: { entries, removed: { in, out, qty: { in, out } } }.
+ */
+export function withoutItems(entries, ids) {
+  const drop = new Set(ids);
+  const removed = { in: 0, out: 0, qty: { in: 0, out: 0 } };
+  const out = [];
+  for (const e of entries) {
+    if (!e.items?.some((i) => drop.has(i.id))) { out.push(e); continue; }
+    const dir = GROUP[e.group].dir;
+    const gone = e.items.filter((i) => drop.has(i.id));
+    for (const i of gone) { removed[dir] += i.amount; removed.qty[dir] += i.qty; }
+    const kept = e.items.filter((i) => !drop.has(i.id));
+    if (kept.length) out.push({ ...e, items: kept, amount: kept.reduce((s, i) => s + i.amount, 0) });
+  }
+  return { entries: out, removed };
+}
+
+// ---------- by day or week ----------
+
+/** 'day' for periods up to 31 days, 'week' for longer ones. */
+export const autoBucket = (range, firstAt) => (((range.to - (range.from ?? firstAt ?? range.to)) / DAY) <= 31 ? 'day' : 'week');
+
+/**
+ * Income and outgoings per TCT day or per faction week across the period, oldest first, with
+ * empty days/weeks filled in: [{ start, end, income, outgoings, net, total }] (total is running).
+ * Without a period start, buckets begin at the first entry.
+ */
+export function buckets(entries, range, size = 'day', { weekDay, weekHour } = {}) {
+  const list = entries.filter(inPeriod(range)).filter((e) => GROUP[e.group]?.dir);
+  const first = range.from ?? (list.length ? Math.min(...list.map((e) => e.timestamp)) : null);
+  if (first == null) return [];
+  const startOf = size === 'week' ? (t) => weekWindow(t, weekDay, weekHour).start : utcMidnight;
+  const len = size === 'week' ? 7 * DAY : DAY;
+  const map = new Map();
+  for (let t = startOf(first); t < range.to; t += len) map.set(t, { start: t, end: t + len, income: 0, outgoings: 0 });
+  for (const e of list) {
+    const b = map.get(startOf(e.timestamp));
+    if (!b) continue;
+    if (GROUP[e.group].dir === 'in') b.income += e.amount; else b.outgoings += e.amount;
   }
   let total = 0;
-  return [...days.values()].sort((a, b) => a.date.localeCompare(b.date)).map((d) => {
-    const net = d.income - d.outgoings;
+  return [...map.values()].map((b) => {
+    const net = b.income - b.outgoings;
     total += net;
-    return { ...d, t: Date.parse(d.date), net, total };
+    return { ...b, net, total };
   });
 }

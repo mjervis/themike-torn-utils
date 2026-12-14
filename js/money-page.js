@@ -1,12 +1,15 @@
-import { GROUPS, GROUP, defaultGroup, moneyEntries, periodRange, summarise, dailyNet } from './money.js';
+import {
+  GROUPS, GROUP, REAL_MONEY_ITEMS, defaultGroup, moneyEntries, periodRange, summarise, withoutItems, buckets, autoBucket,
+} from './money.js';
 import { syncLogs, savedLogs, backfillOlder, historyCoverage } from './sync.js';
-import { lineChart } from './history.js';
+import { DEFAULTS as ENERGY, weekWindow } from './energy.js';
 import { summaryText, copyFrom, chatMoney, chatSigned } from './share.js';
 
 const PERIOD_LABELS = {
   today: 'Today', yesterday: 'Yesterday', 7: 'Last 7 days', 30: 'Last 30 days', 90: 'Last 90 days',
-  thisMonth: 'This month', lastMonth: 'Last month', all: 'All time', custom: 'Custom',
+  thisMonth: 'This month', lastMonth: 'Last month', all: 'All time', custom: 'Custom', week: 'Week',
 };
+const DAY = 86400;
 // Sources listed under a group when it's expanded.
 const SOURCES_SHOWN = 15;
 
@@ -23,16 +26,47 @@ export function createMoneyPage(ctx) {
   const data = { loaded: false, logs: [], logTypes: [], catalog: new Map(), expanded: new Set() };
 
   // ---------- settings ----------
-  const saved = { period: '30', start: '', end: '', groups: {}, ...store.get('money', {}) };
+  const saved = { period: '30', start: '', end: '', week: '', dp: true, by: 'auto', groups: {}, ...store.get('money', {}) };
   $('#mn-period').value = saved.period;
   $('#mn-start').value = saved.start;
   $('#mn-end').value = saved.end;
-  const read = () => ({ period: $('#mn-period').value, start: $('#mn-start').value, end: $('#mn-end').value });
+  $('#mn-dp').checked = saved.dp;
+  $('#mn-by').value = saved.by;
+  // Weeks follow the Energy page's faction week start, like the Faction energy page.
+  const weekPrefs = () => {
+    const e = store.get('energy', {});
+    return { weekDay: e.weekStartDay ?? ENERGY.weekStartDay, weekHour: e.weekStartHour ?? ENERGY.weekStartHour };
+  };
+  const isoDate = (t) => new Date(t * 1000).toISOString().slice(0, 10);
+  const nowSec = () => Math.floor(Date.now() / 1000);
+  function setWeek(t) {
+    const p = weekPrefs();
+    const w = weekWindow(Math.min(t, nowSec()), p.weekDay, p.weekHour);
+    $('#mn-week-date').value = isoDate(w.start);
+    $('#mn-next').disabled = w.end > nowSec();
+  }
+  const weekStart = () => {
+    const t = Date.parse(`${$('#mn-week-date').value}T12:00:00Z`) / 1000;
+    const p = weekPrefs();
+    return weekWindow(Number.isFinite(t) ? t : nowSec(), p.weekDay, p.weekHour).start;
+  };
+  setWeek(saved.week ? Date.parse(`${saved.week}T12:00:00Z`) / 1000 : nowSec());
+  const read = () => ({
+    period: $('#mn-period').value, start: $('#mn-start').value, end: $('#mn-end').value,
+    week: $('#mn-week-date').value, dp: $('#mn-dp').checked, by: $('#mn-by').value,
+  });
   const save = () => { store.set('money', { ...saved, ...read() }); render(); };
-  const showCustom = () => { $('#mn-custom').hidden = $('#mn-period').value !== 'custom'; };
+  const showCustom = () => {
+    $('#mn-custom').hidden = $('#mn-period').value !== 'custom';
+    $('#mn-week').hidden = $('#mn-period').value !== 'week';
+  };
   showCustom();
   $('#mn-period').addEventListener('change', () => { showCustom(); save(); });
-  for (const sel of ['#mn-start', '#mn-end']) $(sel).addEventListener('change', save);
+  for (const sel of ['#mn-start', '#mn-end', '#mn-dp', '#mn-by']) $(sel).addEventListener('change', save);
+  $('#mn-week-date').addEventListener('change', () => { setWeek(weekStart() + DAY / 2); save(); });
+  $('#mn-prev').addEventListener('click', () => { setWeek(weekStart() - DAY / 2); save(); });
+  $('#mn-next').addEventListener('click', () => { setWeek(weekStart() + 7.5 * DAY); save(); });
+  $('#mn-this').addEventListener('click', () => { setWeek(nowSec()); save(); });
   $('#mn-refresh').addEventListener('click', () => load());
   $('#mn-older').addEventListener('click', () => readOlder());
   $('#mn-copy').addEventListener('click', (e) => copyFrom(e.currentTarget, summaryCopy, status));
@@ -155,19 +189,23 @@ export function createMoneyPage(ctx) {
   function current() {
     const s = read();
     const now = Math.floor(Date.now() / 1000);
-    const range = periodRange(s.period, now, s);
-    const { entries, missing } = moneyEntries(data.logs, groupOf, ctx.fees());
-    return { s, now, range, entries, missing, totals: summarise(entries, range, { itemName }) };
+    const range = periodRange(s.period, now, { ...s, start: s.period === 'week' ? s.week : s.start, ...weekPrefs() });
+    const all = moneyEntries(data.logs, groupOf, ctx.fees());
+    // Donator Packs: what's in the period, whether or not they're counted.
+    const dp = withoutItems(all.entries.filter((e) => (range.from == null || e.timestamp >= range.from) && e.timestamp < range.to), REAL_MONEY_ITEMS).removed;
+    const entries = s.dp ? all.entries : withoutItems(all.entries, REAL_MONEY_ITEMS).entries;
+    return { s, now, range, entries, dp, missing: all.missing, totals: summarise(entries, range, { itemName }) };
   }
 
   function periodText(s, range) {
+    if (s.period === 'week') return `Week of ${day(range.from)}`;
     if (s.period !== 'custom') return PERIOD_LABELS[s.period] ?? s.period;
     return `${range.from == null ? 'start' : day(range.from)} – ${day(range.to - 1)}`;
   }
 
   function render() {
     if (!data.loaded) return;
-    const { s, range, entries, missing, totals } = current();
+    const { s, range, entries, dp, missing, totals } = current();
     const cov = data.coverage ?? {};
     const short = cov.completeFrom != null && (range.from == null || range.from < cov.completeFrom);
     $('#mn-asof').textContent = `Logs as of ${tct(data.at)} TCT${cov.completeFrom == null ? ' · full history' : ` · complete back to ${day(cov.completeFrom)}`}`;
@@ -181,7 +219,7 @@ export function createMoneyPage(ctx) {
     const balance = data.wealth?.faction?.money;
     $('#mn-cards').innerHTML = `
       <div class="card"><div class="label">Income</div><div class="value pos">${money(totals.income)}</div>
-        <div class="sub">${periodText(s, range)}</div></div>
+        <div class="sub">${periodText(s, range)}${dpNote(s, dp)}</div></div>
       <div class="card"><div class="label">Outgoings</div><div class="value neg">${money(totals.outgoings)}</div>
         <div class="sub">${totals.out[0] ? `most on ${esc(totals.out[0].label.toLowerCase())}` : 'nothing spent'}</div></div>
       <div class="card"><div class="label">${totals.net >= 0 ? 'Profit' : 'Loss'}</div><div class="value ${totals.net >= 0 ? 'pos' : 'neg'}">${totals.net > 0 ? '+' : ''}${money(totals.net)}</div>
@@ -191,19 +229,62 @@ export function createMoneyPage(ctx) {
       <div class="card"><div class="label">Faction balance now</div><div class="value">${balance == null ? '—' : money(balance)}</div>
         <div class="sub">${balance == null ? (data.live ? 'key needs user → money' : 'load with your key') : `wallet ${money(data.wealth.wallet)}`}</div></div>`;
 
-    const daily = dailyNet(entries, range);
-    const box = $('#mn-chart');
-    if (daily.length) {
-      lineChart(box, daily.map((d) => ({ t: d.t, value: d.total, label: day(d.t / 1000).replace(/ \d{4}$/, ''),
-        note: `${chatMoney(d.income)} in · ${chatMoney(d.outgoings)} out` })),
-      { fmt: (v) => `${v > 0 ? '+' : ''}${money(v)}`, shortFmt: shortMoney, zeroLine: true, ariaLabel: 'Running profit or loss across the period' });
-    } else {
-      box.textContent = 'No money moved in this period.';
-    }
+    const firstAt = entries.length ? Math.min(...entries.map((e) => e.timestamp)) : null;
+    const size = s.by === 'auto' ? autoBucket(range, firstAt) : s.by;
+    $('#mn-chart-title').textContent = `Money in and out by ${size}`;
+    barChart($('#mn-chart'), buckets(entries, range, size, weekPrefs()), size);
 
     $('#mn-in tbody').innerHTML = groupRows(totals.in, totals.income, 'in');
     $('#mn-out tbody').innerHTML = groupRows(totals.out, totals.outgoings, 'out');
     renderTypes(missing);
+  }
+
+  /** What Donator Packs came to in the period, and whether they're in the totals. */
+  function dpNote(s, dp) {
+    if (!dp.in && !dp.out) return '';
+    const parts = [dp.in && `${money(dp.in)} Donator Packs sold`, dp.out && `${money(dp.out)} bought`].filter(Boolean).join(', ');
+    return `<br>${parts}${s.dp ? ' (included)' : ' — left out'}`;
+  }
+
+  /** Bars per day or week: income up, outgoings down, net as a dot; hover for the figures. */
+  function barChart(box, rows, size) {
+    box.replaceChildren();
+    if (!rows.some((r) => r.income || r.outgoings)) { box.textContent = 'No money moved in this period.'; return; }
+    const W = 640, H = 220, M = { t: 10, r: 10, b: 24, l: 60 };
+    const top = Math.max(...rows.map((r) => Math.max(r.income, r.net)), 1);
+    const bottom = Math.max(...rows.map((r) => Math.max(r.outgoings, -r.net)), 1);
+    const plotH = H - M.t - M.b;
+    const zero = M.t + plotH * (top / (top + bottom));
+    const y = (v) => zero - (v / (top + bottom)) * plotH;
+    const step = (W - M.l - M.r) / rows.length;
+    const bw = Math.max(1, step * 0.7);
+    const label = (r) => (size === 'week' ? `w/c ${day(r.start).replace(/ \d{4}$/, '')}` : day(r.start).replace(/ \d{4}$/, ''));
+    const ns = 'http://www.w3.org/2000/svg';
+    const el = (tag, attrs, text) => {
+      const n = document.createElementNS(ns, tag);
+      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+      if (text != null) n.textContent = text;
+      return n;
+    };
+    const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart bars', role: 'img', 'aria-label': `Income and outgoings by ${size}` });
+    for (const v of [top, 0, -bottom]) {
+      svg.append(el('line', { x1: M.l, x2: W - M.r, y1: y(v), y2: y(v), class: v === 0 ? 'zero' : 'grid' }));
+      svg.append(el('text', { x: M.l - 6, y: y(v) + 4, class: 'axis', 'text-anchor': 'end' }, shortMoney(v)));
+    }
+    // Date labels, spaced so they don't collide.
+    const every = Math.ceil(rows.length / Math.floor((W - M.l - M.r) / 70));
+    rows.forEach((r, i) => {
+      const x = M.l + i * step + (step - bw) / 2;
+      const g = el('g', { class: 'bar' });
+      g.append(el('rect', { x: M.l + i * step, y: M.t, width: step, height: plotH, class: 'hit' }));
+      if (r.income) g.append(el('rect', { x, y: y(r.income), width: bw, height: zero - y(r.income), class: 'in' }));
+      if (r.outgoings) g.append(el('rect', { x, y: zero, width: bw, height: y(-r.outgoings) - zero, class: 'out' }));
+      if (r.income || r.outgoings) g.append(el('circle', { cx: x + bw / 2, cy: y(r.net), r: Math.min(4, Math.max(2, bw / 3)), class: 'net' }));
+      g.append(el('title', {}, `${label(r)}\nIncome ${money(r.income)}\nOutgoings ${money(r.outgoings)}\nNet ${r.net > 0 ? '+' : ''}${money(r.net)}\nRunning total ${r.total > 0 ? '+' : ''}${money(r.total)}`));
+      svg.append(g);
+      if (i % every === 0) svg.append(el('text', { x: M.l + i * step + step / 2, y: H - 6, class: 'axis', 'text-anchor': 'middle' }, label(r)));
+    });
+    box.append(svg);
   }
 
   function groupRows(rows, total, dir) {
@@ -242,13 +323,14 @@ export function createMoneyPage(ctx) {
 
   function summaryCopy() {
     if (!data.loaded) return null;
-    const { s, range, totals } = current();
+    const { s, range, totals, dp } = current();
     const top = (rows) => rows.slice(0, 3).map((r) => `${r.label} ${chatMoney(r.total)}`).join(', ');
     return summaryText([
       `Money in/out — ${periodText(s, range)}`,
       `In: ${chatMoney(totals.income)} · Out: ${chatMoney(totals.outgoings)} · Net: ${chatSigned(totals.net)}`,
       totals.in.length && `Top income: ${top(totals.in)}`,
       totals.out.length && `Top spending: ${top(totals.out)}`,
+      !s.dp && dp.in && `(leaving out ${chatMoney(dp.in)} of Donator Pack sales)`,
     ]);
   }
 

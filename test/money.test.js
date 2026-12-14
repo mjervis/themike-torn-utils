@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultGroup, moneyIn, moneyEntry, moneyEntries, periodRange, summarise, dailyNet } from '../js/money.js';
+import { defaultGroup, moneyIn, moneyEntry, moneyEntries, periodRange, summarise, withoutItems, buckets, autoBucket } from '../js/money.js';
 
 test('defaultGroup sorts real Torn log titles into income, outgoings and not counted', () => {
   const cases = {
@@ -57,7 +57,7 @@ test('moneyEntry: item sales after fees, purchases, casino net wins, OC payouts 
   assert.equal(topUp.amount, 12936124);
   const takenBack = moneyEntry(log(6738, 'Faction money balance change receive', { balance_before: 500, balance_after: 200 }), 'factionOther');
   assert.equal(takenBack.amount, -300);
-  assert.equal(moneyEntry(log(5937, 'Property rental market rent owner', { property: 7, rent: 250000, days: 7, happy: 800 }), 'otherIn').amount, 1750000);
+  assert.equal(moneyEntry(log(5937, 'Property rental market rent owner', { property: 13, rent: 26000000, days: 30, happy: 4225 }), 'otherIn').amount, 26000000);
   assert.equal(moneyEntry(log(1, 'x', { money: 5 }), 'ignore'), null);
 });
 
@@ -102,10 +102,42 @@ test('summarise totals income and outgoings by group, with items and OC scenario
   assert.equal(t.in[1].sources[0].label, 'Best of the Lot (Muscle)');
 });
 
-test('dailyNet gives a running total per TCT day', () => {
-  const d1 = Date.UTC(2026, 11, 1, 10) / 1000, d2 = Date.UTC(2026, 11, 2, 10) / 1000;
-  const days = dailyNet([
-    { group: 'crimes', amount: 100, timestamp: d1 }, { group: 'itemBuys', amount: 300, timestamp: d2 }, { group: 'mugs', amount: 50, timestamp: d2 },
-  ], { from: null, to: d2 + 1 });
-  assert.deepEqual(days.map((d) => [d.date, d.net, d.total]), [['2026-12-01', 100, 100], ['2026-12-02', -250, -150]]);
+test('periodRange picks the faction week containing a date', () => {
+  const now = Date.UTC(2026, 11, 14, 15) / 1000; // Monday 14 Dec 2026
+  // Weeks starting Monday 00:00 TCT: 2 Dec (a Wednesday) is in the week of Monday 30 Nov.
+  assert.deepEqual(periodRange('week', now, { start: '2026-12-02', weekDay: 1, weekHour: 0 }),
+    { from: Date.UTC(2026, 10, 30) / 1000, to: Date.UTC(2026, 11, 7) / 1000 });
+  // The current week ends now.
+  assert.deepEqual(periodRange('week', now, { start: '2026-12-14', weekDay: 1, weekHour: 0 }),
+    { from: Date.UTC(2026, 11, 14) / 1000, to: now + 1 });
+});
+
+test('withoutItems takes Donator Packs out of item sales and purchases', () => {
+  const entries = [
+    { group: 'itemSales', amount: 1200, timestamp: 1, items: [{ id: 283, qty: 1, amount: 1000 }, { id: 7, qty: 2, amount: 200 }] },
+    { group: 'itemSales', amount: 2000, timestamp: 2, items: [{ id: 283, qty: 2, amount: 2000 }] },
+    { group: 'itemBuys', amount: 500, timestamp: 3, items: [{ id: 283, qty: 1, amount: 500 }] },
+    { group: 'crimes', amount: 50, timestamp: 4, items: [] },
+  ];
+  const { entries: kept, removed } = withoutItems(entries, [283]);
+  assert.deepEqual(kept.map((e) => [e.group, e.amount]), [['itemSales', 200], ['crimes', 50]]);
+  assert.deepEqual(removed, { in: 3000, out: 500, qty: { in: 3, out: 1 } });
+});
+
+test('buckets totals by day or faction week, filling empty ones, with a running total', () => {
+  const t = (d, h = 10) => Date.UTC(2026, 11, d, h) / 1000;
+  const entries = [
+    { group: 'crimes', amount: 100, timestamp: t(1) }, { group: 'itemBuys', amount: 300, timestamp: t(3) },
+    { group: 'mugs', amount: 50, timestamp: t(8) }, { group: 'ignore', amount: 999, timestamp: t(8) },
+  ];
+  const range = { from: Date.UTC(2026, 11, 1) / 1000, to: Date.UTC(2026, 11, 9) / 1000 };
+  const days = buckets(entries, range, 'day');
+  assert.equal(days.length, 8);
+  assert.deepEqual(days.slice(0, 3).map((d) => [d.net, d.total]), [[100, 100], [0, 100], [-300, -200]]);
+  const weeks = buckets(entries, range, 'week', { weekDay: 1, weekHour: 0 }); // Mondays: 30 Nov, 7 Dec
+  assert.deepEqual(weeks.map((w) => [w.start, w.income, w.outgoings]),
+    [[Date.UTC(2026, 10, 30) / 1000, 100, 300], [Date.UTC(2026, 11, 7) / 1000, 50, 0]]);
+  assert.equal(autoBucket({ from: 0, to: 31 * 86400 }), 'day');
+  assert.equal(autoBucket({ from: 0, to: 32 * 86400 }), 'week');
+  assert.equal(autoBucket({ from: null, to: 90 * 86400 }, 0), 'week');
 });
