@@ -225,8 +225,11 @@ export async function savedLogs(db, player, typeIds) {
 export async function historyCoverage(db, player, typeIds) {
   const states = Object.values(await syncStates(db, player, typeIds));
   const present = states.filter(Boolean);
+  const partial = present.filter((s) => !s.complete);
   return {
     oldest: present.length ? Math.min(...present.map((s) => s.oldest)) : null,
+    // Every type's logs are all saved from here on (null when every type's history is complete).
+    completeFrom: partial.length ? Math.max(...partial.map((s) => s.oldest)) : null,
     newest: present.length ? Math.min(...present.map((s) => s.newest)) : null,
     complete: present.length > 0 && present.length === typeIds.length && present.every((s) => s.complete),
   };

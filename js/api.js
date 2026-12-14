@@ -206,6 +206,11 @@ export function createClient(key) {
       return (await get('/faction/contributors', { stat, cat: 'current' })).contributors ?? [];
     },
 
+    /** Wallet, bank, vault and faction balance (money and points). */
+    async money() {
+      return (await get('/user/money')).money;
+    },
+
     /** Energy, nerve, happy and life bars. */
     async bars() {
       return (await get('/user/bars')).bars;

@@ -253,3 +253,15 @@ a.button:hover { background: var(--accent); }
 }
 
 /* Organised crime */
+
+/* Money page */
+.money-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; margin: 14px 0; }
+#mn-in tr.clickable, #mn-out tr.clickable { cursor: pointer; }
+#mn-in tr.clickable:hover td, #mn-out tr.clickable:hover td { background: var(--panel-2); }
+.caret { display: inline-block; width: 1em; color: var(--muted); }
+td.sub-row { padding-left: 2em; }
+.mn-types-panel { margin: 14px 0; }
+.mn-types-panel summary { cursor: pointer; font-weight: 600; }
+.type-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 4px 16px; margin-top: 8px; }
+.type-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--border); }
+.type-row select { max-width: 55%; }

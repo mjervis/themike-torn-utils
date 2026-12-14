@@ -16,6 +16,7 @@ import { createEnergyPage } from './energy-page.js';
 import { createTrainingPage } from './training-page.js';
 import { createTargetsPage } from './targets-page.js';
 import { createEnergyLbPage } from './energylb-page.js';
+import { createMoneyPage } from './money-page.js';
 import { isMugLogTitle } from './targets.js';
 import { summaryText, copyFrom, chatMoney, chatSigned } from './share.js';
 import {
@@ -282,9 +283,10 @@ async function hydrate() {
   if (!catalog) {
     // Only the Targets or Faction energy pages have been used: they don't need the item catalogue.
     const own = { db: state.db, player: last.id };
-    const [tg, fe] = await Promise.all([targets.restoreSaved(own), factionEnergy.restoreSaved(own)]);
-    if (tg || fe) state.player ??= last;
-    return { ...(tg ? { targets: tg } : {}), ...(fe ? { fenergy: fe } : {}) };
+    const [tg, fe, mn] = await Promise.all([targets.restoreSaved(own), factionEnergy.restoreSaved(own),
+      moneyPage.restoreSaved({ ...own, logTypes: state.logTypes })]);
+    if (tg || fe || mn) state.player ??= last;
+    return { ...(tg ? { targets: tg } : {}), ...(fe ? { fenergy: fe } : {}), ...(mn ? { money: mn } : {}) };
   }
   state.player = last;
   state.catalog = new Map(catalog.value.map((i) => [i.id, i]));
@@ -309,8 +311,9 @@ async function hydrate() {
   await renderSavedSummary();
   // The other pages read the Settings log types, so they go after renderLogTypes above.
   const ctx = { db: state.db, player: last.id, catalog: state.catalog, logTypes: state.logTypes };
-  const [en, tr, tg, fe] = await Promise.all([energy.restoreSaved(ctx), training.restoreSaved(ctx), targets.restoreSaved(ctx),
-    factionEnergy.restoreSaved(ctx)]);
+  const [en, tr, tg, fe, mn] = await Promise.all([energy.restoreSaved(ctx), training.restoreSaved(ctx), targets.restoreSaved(ctx),
+    factionEnergy.restoreSaved(ctx), moneyPage.restoreSaved(ctx)]);
+  if (mn) at.money = mn;
   if (en) at.energy = en;
   if (tr) at.training = tr;
   if (tg) at.targets = tg;
@@ -730,6 +733,17 @@ const targets = createTargetsPage({
   logPages: () => settings.read().logPages,
   onError: reportError,
 });
+const moneyPage = createMoneyPage({
+  $, store, status, esc, money, num: money0,
+  client: () => state.client,
+  db: async () => (await dbReady, state.db),
+  player: currentPlayer,
+  catalog: async () => (state.catalog.size ? state.catalog : (await ensureCatalog(), state.catalog)),
+  logTypes: async () => (state.logTypes.length ? state.logTypes : (await ensureLogTypes()).value),
+  fees: () => { const s = settings.read(); return { marketFee: s.marketFee / 100, anonFee: s.anonFee / 100 }; },
+  logPages: () => settings.read().logPages,
+  onError: reportError,
+});
 const factionEnergy = createEnergyLbPage({
   $, store, status, esc, num: money0,
   client: () => state.client,
@@ -737,11 +751,11 @@ const factionEnergy = createEnergyLbPage({
   player: currentPlayer,
   onError: reportError,
 });
-const PAGES = ['inventory', 'energy', 'training', 'targets', 'fenergy', 'settings'];
+const PAGES = ['inventory', 'energy', 'training', 'money', 'targets', 'fenergy', 'settings'];
 // Whether a page has been loaded from Torn this session; pages showing saved data still load on a visit.
-const live = { inventory: () => state.live, energy: () => energy.live, training: () => training.live, targets: () => targets.live, fenergy: () => factionEnergy.live, settings: () => true };
+const live = { inventory: () => state.live, energy: () => energy.live, training: () => training.live, money: () => moneyPage.live, targets: () => targets.live, fenergy: () => factionEnergy.live, settings: () => true };
 // Pressing Load on the Settings page loads the inventory, which also fills in the log type lists there.
-const loaders = { inventory: load, energy: () => energy.load(), training: () => training.load(), targets: () => targets.load(), fenergy: () => factionEnergy.load(), settings: load };
+const loaders = { inventory: load, energy: () => energy.load(), training: () => training.load(), money: () => moneyPage.load(), targets: () => targets.load(), fenergy: () => factionEnergy.load(), settings: load };
 
 function currentPage() {
   const page = location.hash.slice(1);
@@ -752,7 +766,7 @@ function showPage() {
   const page = currentPage();
   document.querySelectorAll('.page').forEach((el) => { el.hidden = el.id !== `page-${page}`; });
   document.querySelectorAll('.tabs a').forEach((a) => a.toggleAttribute('aria-current', a.dataset.page === page));
-  document.title = `${{ inventory: 'Inventory profit', energy: 'Energy', training: 'Training cost', targets: 'Targets', fenergy: 'Faction energy', settings: 'Settings' }[page]} · Torn Utils`;
+  document.title = `${{ inventory: 'Inventory profit', energy: 'Energy', training: 'Training cost', money: 'Money', targets: 'Targets', fenergy: 'Faction energy', settings: 'Settings' }[page]} · Torn Utils`;
   status('');
   savedStatus();
   if (state.client && !live[page]()) loaders[page]();
@@ -1136,6 +1150,7 @@ $('#forget-btn').addEventListener('click', async () => {
   $('#en-results').hidden = true;
   $('#tr-results').hidden = true;
   $('#tg-results').hidden = true;
+  $('#mn-results').hidden = true;
   status('Your key and all data saved by this page — logs, snapshots and settings — have been removed from this browser.');
   renderSavedSummary();
 });
