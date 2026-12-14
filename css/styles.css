@@ -265,3 +265,14 @@ td.sub-row { padding-left: 2em; }
 .type-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 4px 16px; margin-top: 8px; }
 .type-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--border); }
 .type-row select { max-width: 55%; }
+.chart-head { display: flex; justify-content: space-between; align-items: center; }
+.chart.bars .in { fill: var(--pos); opacity: .8; }
+.chart.bars .out { fill: var(--neg); opacity: .8; }
+.chart.bars .net { fill: var(--text); stroke: var(--panel); stroke-width: 1; }
+.chart.bars .hit { fill: transparent; }
+.chart.bars .bar:hover .hit { fill: var(--panel-2); opacity: .5; }
+.chart-legend { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+.chart-legend .key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-left: 8px; }
+.chart-legend .key.in { background: var(--pos); }
+.chart-legend .key.out { background: var(--neg); }
+.chart-legend .key.net { background: var(--text); border-radius: 50%; }
