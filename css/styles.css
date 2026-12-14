@@ -10,6 +10,7 @@
   --pos: #7cd17c;
   --neg: #ef6f6c;
   --warn: #e5b452;
+  --pl: #6aa9ff;         /* profit / loss line: distinct from income green and expenditure red */
   --radius: 8px;
   color-scheme: dark;
 }
@@ -276,3 +277,10 @@ td.sub-row { padding-left: 2em; }
 .chart-legend .key.in { background: var(--pos); }
 .chart-legend .key.out { background: var(--neg); }
 .chart-legend .key.net { background: var(--text); border-radius: 50%; }
+.chart.lines .series { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart.lines .series.in, .chart.lines .dot.in { stroke: var(--pos); }
+.chart.lines .series.out, .chart.lines .dot.out { stroke: var(--neg); }
+.chart.lines .series.pl { stroke: var(--pl); stroke-width: 2.5; }
+.chart.lines .dot { fill: var(--panel); stroke-width: 2; }
+.chart.lines .dot.pl { stroke: var(--pl); }
+.chart-legend .key.pl { background: var(--pl); }
